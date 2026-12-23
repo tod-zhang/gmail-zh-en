@@ -66,7 +66,7 @@
 <body>
 <main>
   <h1>中译英回复 for Gmail</h1>
-  <p class="lead">在 Gmail 回复框里写中文，点「译 英文」或按快捷键翻成英文，发送前还会检查有没有漏翻的中文。</p>
+  <p class="lead">在 Gmail 回复框里写简短中文或英文草稿，点「译 英文」或按快捷键即可翻译或润色扩写成完整商务邮件，发送前还会检查有没有漏翻的中文。</p>
 
   <section>
     <h2>DeepSeek</h2>
@@ -85,7 +85,12 @@
   </section>
 
   <section>
-    <h2>翻译风格</h2>
+    <h2>翻译与润色风格</h2>
+    <div class="field">
+      <label class="name" for="mode">默认模式</label>
+      <select id="mode"></select>
+      <div class="help">打开预览面板后，随时可以一键在「忠实翻译」和「润色扩写」之间切换。纯英文草稿会自动进入润色扩写模式。</div>
+    </div>
     <div class="field">
       <label class="name" for="tone">语气</label>
       <select id="tone"></select>
@@ -106,11 +111,11 @@
     <h2>行为</h2>
     <label class="check">
       <input id="interceptSend" type="checkbox">
-      <span><strong>发送前检查中文</strong><br><span class="help">点「发送」或按 <kbd>⌘</kbd> <kbd>Enter</kbd> 时，如果你写的内容里还有中文，先弹出翻译确认。签名和引用的原邮件不算。</span></span>
+      <span><strong>发送前检查中文</strong><br><span class="help">点「发送」或按 <kbd>⌘</kbd> <kbd>Enter</kbd> 时，如果你写的内容里还有中文，先弹出确认面板。签名和引用的原邮件不算。</span></span>
     </label>
     <label class="check">
       <input id="useContext" type="checkbox">
-      <span><strong>参考客户来信</strong><br><span class="help">把你正在回复的那封邮件一起发给模型作参考，译文会更贴合上下文。关掉后只发送你写的内容。</span></span>
+      <span><strong>参考客户来信</strong><br><span class="help">把你正在回复的那封邮件一起发给模型作参考，翻译更贴合上下文，润色扩写也能紧扣客户问题。关掉后只发送你写的内容。</span></span>
     </label>
     <div class="field">
       <label class="name">快捷键</label>
@@ -120,7 +125,7 @@
 
   <div class="bar">
     <button id="save" class="primary" type="button">保存</button>
-    <button id="test" type="button">保存并测试翻译</button>
+    <button id="test" type="button">保存并测试</button>
     <button id="reset" class="linkish" type="button">恢复默认风格设置</button>
     <span id="msg" role="status"></span>
   </div>

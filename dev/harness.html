@@ -20,9 +20,12 @@
     if (msg.type === 'translate') {
       window.__lastReq = msg;
       if (window.__failNext) { window.__failNext = false; return { ok: false, code: 'NO_KEY', error: '还没有填写 DeepSeek API Key' }; }
-      let out = msg.html.replace(/[一-鿿，。、：！？]+/g, (m) => `EN(${m.length})`);
+      let out =
+        msg.mode === 'polish'
+          ? '<div>Hi Maria,</div><div><br></div><div>Thank you for your inquiry regarding our cartridge mechanical seals. Here are the details you requested:</div><ul><li>Model: CS-208U</li><li>Lead time: 15 days</li></ul><div>Please let me know if you need any further information.</div>'
+          : msg.html.replace(/[一-鿿，。、：！？]+/g, (m) => `EN(${m.length})`);
       if (!window.__clean) out += '<img src="x" onerror="window.__pwned=1"><script>window.__pwned=2<\/script><a href="https://evil.example">evil</a><u data-k="999">u</u><iframe src="https://evil.example"></iframe>';
-      return { ok: true, html: out };
+      return { ok: true, html: out, mode: msg.mode || 'translate' };
     }
   }
   window.chrome = {

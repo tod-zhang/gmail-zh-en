@@ -32,7 +32,7 @@
   // ---------------------------------------------------------------------------
   // Settings & background
   // ---------------------------------------------------------------------------
-  chrome.storage.local.get(['interceptSend', 'useContext']).then((v) => Object.assign(settings, v));
+  chrome.storage.local.get(['interceptSend', 'useContext', 'mode']).then((v) => Object.assign(settings, v));
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local') return;
     for (const [k, { newValue }] of Object.entries(changes)) {
@@ -192,7 +192,7 @@
     btn.className = 'zhen-btn';
     btn.setAttribute('role', 'button');
     btn.tabIndex = 0;
-    btn.title = `把中文翻译成英文（${shortcutLabel}）`;
+    btn.title = `翻译或润色成英文邮件（${shortcutLabel}）`;
     const mark = document.createElement('span');
     mark.className = 'zhen-btn-mark';
     mark.textContent = '译';
@@ -494,32 +494,63 @@
     setTimeout(() => el.remove(), action ? 8000 : 4000);
   }
 
-  function openPanel(rec, mode) {
+  function openPanel(rec, trigger) {
     if (panel) return;
     const text = regionText(rec.body);
     if (!text.trim()) {
       toast('回复框里还没有内容');
       return;
     }
-    if (mode === 'manual' && !HAN.test(text)) {
-      toast('没有发现需要翻译的中文');
-      return;
-    }
+
+    const hasChinese = HAN.test(text);
+    const modes = globalThis.ZHEN_MODES;
+    const defaultMode = Object.hasOwn(modes, settings.mode) ? settings.mode : 'translate';
+    const initialMode = hasChinese ? defaultMode : 'polish';
 
     const prep = prepare(regionRange(rec.body));
     const context = settings.useContext ? threadContext(rec) : '';
-    const isSend = mode === 'send';
+    const isSend = trigger === 'send';
     const mod = /Mac/i.test(navigator.platform) ? '⌘' : 'Ctrl+';
+
+    const titleEl = h('div', { class: 'title' });
+    const subEl = h('div', { class: 'sub' });
+    const modeBtns = {};
+    const modeTabs = h(
+      'div',
+      { class: 'seg', role: 'tablist', 'aria-label': '处理模式' },
+      ...Object.entries(modes).map(([key, info]) => {
+        const disabled = key === 'translate' && !hasChinese;
+        const btn = h(
+          'button',
+          {
+            type: 'button',
+            class: `seg-btn${key === initialMode ? ' active' : ''}`,
+            role: 'tab',
+            'aria-selected': String(key === initialMode),
+            disabled,
+            title: disabled ? '原文不含中文，已自动切到润色扩写' : info.desc,
+            onclick: () => switchMode(key),
+          },
+          info.tab,
+        );
+        modeBtns[key] = btn;
+        return btn;
+      }),
+    );
+    const ctxNote = h('span', { class: 'ctx-note' });
+    const modeBar = h('div', { class: 'mode-bar' }, modeTabs, ctxNote);
 
     const src = h('div', { class: 'src' });
     src.append(...prep.holder.cloneNode(true).childNodes);
-    const out = h('div', { class: 'out', contenteditable: 'true', spellcheck: 'true', 'aria-label': '英文译文' });
+    const outLabelText = h('span');
+    const out = h('div', { class: 'out', contenteditable: 'true', spellcheck: 'true' });
     const status = h('div', { class: 'status' });
-    const retryBtn = h('button', { class: 'text', onclick: () => runTranslate() }, '重新翻译');
+    const retryBtn = h('button', { class: 'text', onclick: () => runTranslate() });
+    const primaryText = h('span');
     const primary = h(
       'button',
       { class: 'primary', onclick: () => apply(isSend) },
-      isSend ? '替换并发送' : '替换为英文',
+      primaryText,
       h('span', { class: 'kbd' }, `${mod}↵`),
     );
     const replaceOnly = isSend && h('button', { onclick: () => apply(false) }, '只替换，不发送');
@@ -540,24 +571,20 @@
 
     const card = h(
       'div',
-      { class: 'card', role: 'dialog', 'aria-modal': 'true', 'aria-label': '翻译预览', tabindex: '-1' },
+      { class: 'card', role: 'dialog', 'aria-modal': 'true', 'aria-label': '英文预览', tabindex: '-1' },
       h(
         'div',
         { class: 'head' },
-        h(
-          'div',
-          {},
-          h('div', { class: 'title' }, isSend ? '邮件里还有中文' : '翻译成英文'),
-          h('div', { class: 'sub' }, isSend ? '先帮你翻成英文，确认后再发送。' : '确认译文后替换到回复框里，签名和引用的原邮件不会动。'),
-        ),
+        h('div', {}, titleEl, subEl),
         h('button', { class: 'x', 'aria-label': '关闭', onclick: () => close() }, '×'),
       ),
+      modeBar,
       h(
         'div',
         { class: 'main' },
-        h('div', { class: 'label' }, '中文原文'),
+        h('div', { class: 'label' }, hasChinese ? '你的草稿' : '英文草稿'),
         src,
-        h('div', { class: 'label' }, '英文译文', h('span', { class: 'hint' }, '可以直接在这里修改')),
+        h('div', { class: 'label' }, outLabelText, h('span', { class: 'hint' }, '可以直接在这里修改')),
         out,
         status,
       ),
@@ -579,8 +606,56 @@
     getUI().shadow.append(backdrop);
     card.focus();
 
-    const p = { rec, prep, context, out, status, primary, replaceOnly, retryBtn, busy: false, ready: false };
+    const p = {
+      rec,
+      prep,
+      context,
+      mode: initialMode,
+      cache: {},
+      reqSeq: 0,
+      lastStatusText: '',
+      out,
+      status,
+      primary,
+      replaceOnly,
+      retryBtn,
+      busy: false,
+      ready: false,
+    };
     panel = p;
+
+    function syncModeUI() {
+      const isPolish = p.mode === 'polish';
+      titleEl.textContent = isSend ? '邮件里还有中文' : isPolish ? '润色扩写为英文邮件' : '翻译成英文';
+      subEl.textContent = isSend
+        ? isPolish
+          ? '已结合客户来信润色成完整英文，确认后再发送。'
+          : '先帮你翻成英文，确认后再发送。'
+        : isPolish
+          ? '结合客户来信和你的简短回复生成完整英文，签名和引用的原邮件不会动。'
+          : '确认译文后替换到回复框里，签名和引用的原邮件不会动。';
+      outLabelText.textContent = isPolish ? '润色结果' : '英文译文';
+      out.setAttribute('aria-label', isPolish ? '润色结果' : '英文译文');
+      retryBtn.textContent = isPolish ? '重新生成' : '重新翻译';
+      primaryText.textContent = isSend ? '替换并发送' : isPolish ? '应用润色结果' : '替换为英文';
+
+      for (const [k, btn] of Object.entries(modeBtns)) {
+        const active = k === p.mode;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-selected', String(active));
+      }
+
+      if (context) {
+        ctxNote.textContent = '已参考客户来信';
+        ctxNote.className = 'ctx-note on';
+      } else if (isPolish) {
+        ctxNote.textContent = settings.useContext ? '未检测到上文来信，仅润色草稿' : '未开启「参考客户来信」';
+        ctxNote.className = 'ctx-note';
+      } else {
+        ctxNote.textContent = '';
+        ctxNote.className = 'ctx-note';
+      }
+    }
 
     function setButtons() {
       const can = p.ready && !p.busy;
@@ -598,21 +673,47 @@
       );
     }
 
+    function switchMode(nextMode) {
+      if (nextMode === p.mode) return;
+      if (nextMode === 'translate' && !hasChinese) return;
+      if (p.ready && !p.busy) {
+        p.cache[p.mode] = { html: out.innerHTML, statusText: p.lastStatusText };
+      }
+      p.mode = nextMode;
+      syncModeUI();
+      const cached = p.cache[nextMode];
+      if (cached) {
+        p.reqSeq++;
+        p.busy = false;
+        out.removeAttribute('aria-busy');
+        out.replaceChildren(...fragmentFrom(cached.html).childNodes);
+        p.ready = !!out.textContent.trim();
+        p.lastStatusText = cached.statusText;
+        setStatus(cached.statusText);
+        setButtons();
+        return;
+      }
+      runTranslate();
+    }
+
     async function runTranslate() {
-      if (p.busy) return;
+      const runMode = p.mode;
+      const reqId = ++p.reqSeq;
+      delete p.cache[runMode];
       p.busy = true;
+      p.ready = false;
       setButtons();
       out.setAttribute('aria-busy', 'true');
-      setStatus('正在翻译…', { spinner: true });
+      setStatus(runMode === 'polish' ? '正在润色扩写…' : '正在翻译…', { spinner: true });
       const started = Date.now();
-      const res = await callBackground({ type: 'translate', html: prep.modelHtml, context });
-      if (panel !== p) return;
+      const res = await callBackground({ type: 'translate', html: prep.modelHtml, context, mode: runMode });
+      if (panel !== p || reqId !== p.reqSeq) return;
       p.busy = false;
       out.removeAttribute('aria-busy');
 
       if (!res?.ok) {
         const needsKey = res?.code === 'NO_KEY' || res?.code === 'BAD_KEY';
-        setStatus(res?.error || '翻译失败', {
+        setStatus(res?.error || (runMode === 'polish' ? '润色失败' : '翻译失败'), {
           error: true,
           action: needsKey ? { label: '打开设置', run: () => callBackground({ type: 'openOptions' }) } : null,
         });
@@ -625,15 +726,18 @@
         nodes = [...restore(res.html, prep.attrs).childNodes].map((n) => document.importNode(n, true));
       } catch (e) {
         console.error(LOG, e);
-        setStatus(`处理译文出错：${e.message}`, { error: true });
+        setStatus(`处理结果出错：${e.message}`, { error: true });
         setButtons();
         return;
       }
       out.replaceChildren(...nodes);
       p.ready = !!out.textContent.trim();
       const secs = ((Date.now() - started) / 1000).toFixed(1);
-      const leftover = HAN.test(out.textContent) ? ' · 注意：译文里还有中文' : '';
-      setStatus(`用时 ${secs} 秒${leftover}`);
+      const leftover = HAN.test(out.textContent) ? ' · 注意：结果里还有中文' : '';
+      const statusText = `用时 ${secs} 秒${leftover}`;
+      p.lastStatusText = statusText;
+      p.cache[runMode] = { html: out.innerHTML, statusText };
+      setStatus(statusText);
       setButtons();
       primary.focus();
     }
@@ -641,6 +745,7 @@
     function apply(andSend) {
       if (!p.ready || p.busy) return;
       const html = out.innerHTML;
+      const appliedMode = p.mode;
       close({ refocus: false });
       try {
         replaceRegion(rec, html);
@@ -653,7 +758,7 @@
         rec.allowUntil = Date.now() + 15000; // in case a Chinese name etc. was kept on purpose
         setTimeout(() => clickSend(rec), 400);
       } else {
-        toast('已替换为英文', {
+        toast(appliedMode === 'polish' ? '已替换为润色结果' : '已替换为英文', {
           label: '撤销',
           run: () => {
             try {
@@ -669,11 +774,13 @@
 
     function close({ refocus = true } = {}) {
       if (panel !== p) return;
+      p.reqSeq++;
       panel = null;
       backdrop.remove();
       if (refocus && rec.body.isConnected) rec.body.focus();
     }
 
+    syncModeUI();
     setButtons();
     runTranslate();
   }
@@ -702,6 +809,25 @@
       font-size: 22px; line-height: 1; color: #444746; background: transparent;
     }
     .x:hover { background: #f1f3f4; }
+    .mode-bar {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 8px; padding: 10px 20px 0;
+    }
+    .seg {
+      display: inline-flex; padding: 3px; border-radius: 20px; background: #eef2f7; gap: 2px;
+    }
+    .seg-btn {
+      height: 28px; padding: 0 12px; border: none; border-radius: 16px;
+      font-size: 13px; font-weight: 500; color: #444746; background: transparent;
+    }
+    .seg-btn:hover:not(:disabled) { background: rgba(11, 87, 208, .08); color: #0b57d0; }
+    .seg-btn.active {
+      background: #fff; color: #0b57d0; box-shadow: 0 1px 3px rgba(0, 0, 0, .12);
+    }
+    .ctx-note { font-size: 12px; color: #5e5e5e; }
+    .ctx-note.on {
+      padding: 2px 8px; border-radius: 10px; background: #e8f0fe; color: #0b57d0;
+    }
     .main { display: flex; flex-direction: column; gap: 6px; padding: 12px 20px; overflow: auto; }
     .label { display: flex; justify-content: space-between; margin-top: 6px; font-size: 12px; font-weight: 500; color: #5e5e5e; }
     .hint { font-weight: 400; }
@@ -715,6 +841,9 @@
     }
     .out:focus { border-color: #0b57d0; box-shadow: 0 0 0 1px #0b57d0; }
     .out[aria-busy="true"] { opacity: .5; }
+    .out p { margin: 0 0 8px; }
+    .out p:last-child { margin-bottom: 0; }
+    .out ul, .out ol { margin: 4px 0 8px; padding-left: 20px; }
     .src img, .out img { max-width: 100%; height: auto; }
     .status { display: flex; align-items: center; gap: 8px; min-height: 22px; font-size: 13px; color: #5e5e5e; }
     .status.error { color: #b3261e; }

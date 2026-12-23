@@ -2,6 +2,7 @@
 globalThis.ZHEN_DEFAULTS = {
   apiKey: '',
   model: 'deepseek-flash',
+  mode: 'translate',
   tone: 'professional',
   about: '我是机械密封制造商 Cowseal 的销售经理，收件人主要是海外客户、经销商和采购。',
   glossary: [
@@ -33,6 +34,19 @@ globalThis.ZHEN_DEFAULTS = {
   useContext: true,
 };
 
+globalThis.ZHEN_MODES = {
+  translate: {
+    label: '忠实翻译（默认）',
+    tab: '忠实翻译',
+    desc: '只做忠实中译英，不增删内容',
+  },
+  polish: {
+    label: '润色扩写',
+    tab: '润色扩写',
+    desc: '结合客户来信，把简短回复润色成完整商务邮件（支持中/英文草稿）',
+  },
+};
+
 globalThis.ZHEN_TONES = {
   professional: {
     label: '专业友好（推荐）',
@@ -49,6 +63,6 @@ globalThis.ZHEN_TONES = {
 };
 
 globalThis.ZHEN_MODELS = {
-  'deepseek-flash': '快、便宜，适合翻译（推荐）',
+  'deepseek-flash': '快、便宜，适合翻译与润色（推荐）',
   'deepseek-v4-pro': '更强但更慢、更贵',
 };
